@@ -48,7 +48,7 @@ class PathGuard(ABC):
 
     @abstractmethod
     def check(self, path: str, *, kind: PathKind = PathKind.FILE_OR_FOLDER, owner: int | None = None,
-              missing_ok: bool = False) -> PathFacts:
+              missing_ok: bool = False, parents: bool = False) -> PathFacts:
         """Check `path` and give its facts. Raise NotGranted in these cases:
 
         - `path` is not an absolute normalized path;
@@ -59,6 +59,10 @@ class PathGuard(ABC):
 
         With `missing_ok`, a missing path is not a refusal. The guard then checks the deepest existing parent as a
         folder, with the same `owner`. The mount check always uses `path`.
+
+        With `parents`, the guard also checks each parent folder of the checked path up to "/". A parent must not
+        be a symbolic link, and a user other than its owner must not be able to write it. Its owner must be root,
+        or `owner` if it is given.
         """
 
 
@@ -101,6 +105,26 @@ def check_stat(path: str, info: os.stat_result, kind: PathKind, owner: int | Non
         raise NotGranted(f"{path} is writable by a user other than its owner")
 
 
+def check_parents(path: str, owner: int | None) -> None:
+    """Check each parent folder of `path` up to "/". Raise NotGranted with the name of the parent."""
+    owners = {0} if owner is None else {0, owner}
+    parent = path
+    while parent != "/":
+        parent = posixpath.dirname(parent)
+        try:
+            info = os.lstat(parent)
+        except OSError as exc:
+            raise NotGranted(f"the parent {parent} cannot be read: {exc.strerror}") from None
+        if stat.S_ISLNK(info.st_mode):
+            raise NotGranted(f"the parent {parent} is a symbolic link")
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotGranted(f"the parent {parent} is not a folder")
+        if info.st_uid not in owners:
+            raise NotGranted(f"the parent {parent} has an owner other than root or the expected owner")
+        if writable_by_others(info):
+            raise NotGranted(f"the parent {parent} is writable by a user other than its owner")
+
+
 def covers(source: str, path: str) -> bool:
     """True if `source` is `path` or a parent of it."""
     source = posixpath.normpath(source)
@@ -130,7 +154,7 @@ class HostPathGuard(PathGuard):
         self._mounts = mounts
 
     def check(self, path: str, *, kind: PathKind = PathKind.FILE_OR_FOLDER, owner: int | None = None,
-              missing_ok: bool = False) -> PathFacts:
+              missing_ok: bool = False, parents: bool = False) -> PathFacts:
         if not is_clean_absolute(path):
             raise NotGranted(f"{_shown(path)} is not an absolute normalized path")
         checked = path
@@ -146,6 +170,8 @@ class HostPathGuard(PathGuard):
                 raise NotGranted(f"{checked} cannot be read: {exc.strerror}") from None
         exists = checked == path
         check_stat(checked, info, kind if exists else PathKind.FOLDER, owner)
+        if parents:
+            check_parents(checked, owner)
         try:
             mounts = self._mounts()
         except Exception as exc:   # noqa: BLE001 - without the mount list, each path is refused

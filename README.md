@@ -131,12 +131,12 @@ A daemon checks each host path that it reads, runs or gives to a container. Use 
 It uses the same mount list as the grants check. Outside a request, use `docker_path_guard()`.
 
 ```python
-facts = context.paths.check("/srv/deploy/app", kind=PathKind.FOLDER, owner=1000)
+facts = context.paths.check("/srv/deploy/app", kind=PathKind.FOLDER, owner=1000, parents=True)
 context.paths.check("/srv/deploy/app/deploy.sh", kind=PathKind.FILE, owner=facts.owner)
 context.paths.check("/srv/data/out", owner=1000, missing_ok=True)
 ```
 
-`check(path, *, kind, owner, missing_ok)` raises `NotGranted` in these cases:
+`check(path, *, kind, owner, missing_ok, parents)` raises `NotGranted` in these cases:
 
 - `path` is not an absolute normalized path;
 - the path is a symbolic link, or it does not have the file type `kind`;
@@ -151,16 +151,25 @@ With `missing_ok=True`, a missing path is not a refusal. The guard then checks t
 folder, with the same `owner`. The mount check always uses the given path. `PathFacts` gives `exists`,
 `checked` (the path that the guard examined) and `owner`.
 
+With `parents=True`, the guard also checks each parent folder of the checked path up to `/`. It refuses a parent
+in these cases:
+
+- the parent is a symbolic link;
+- a user other than its owner can write the parent: write for others, or for a group with other users;
+- the owner of the parent is not root, and not `owner` if `owner` is given.
+
+The refusal detail names the parent. The default is `parents=False`. The grants loader does not check the parents.
+
 Use cases:
 
 | Path | Check |
 | --- | --- |
-| A deploy folder whose script runs as root | The folder with `PathKind.FOLDER` and the expected owner, then the script with `PathKind.FILE`. |
+| A deploy folder whose script runs as root | The folder with `PathKind.FOLDER`, the expected owner and `parents=True`, then the script with `PathKind.FILE`. |
 | A compose file | `PathKind.FILE` and the owner of the project folder. |
 | The mount source of a container to run | `PathKind.FILE_OR_FOLDER`, and `missing_ok=True` if the source can be missing. |
 
-The guard does not check the parents of a path for write access. Give the expected owner to detect a folder
-that another user replaced.
+Without `parents=True`, another user can replace a folder through a writable parent. The owner check then
+detects the replaced folder only at the time of the check.
 
 ## Configuration
 

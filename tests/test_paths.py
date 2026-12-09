@@ -161,3 +161,96 @@ def test_test_caller_mounts_through_the_server(tmp_path: Path, monkeypatch: pyte
     with daemon(tmp_path, caller(str(deploy)), mounts=[rw(deploy)]) as running:      # a mount of the grants folder
         with running.connect() as client, client.makefile("rb") as lines:
             assert call(client, lines, request)["error"] == {"code": -32001, "message": "not granted"}
+
+
+@pytest.fixture
+def private_groups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parents of tmp_path are outside the test: they look as folders of root without write for others.
+
+    The group bits of each folder do not depend on the groups of the host.
+    """
+    real = os.lstat
+    base = str(tmp_path)
+
+    def lstat(path: str) -> os.stat_result:
+        info = real(path)
+        if path == base or path.startswith(base + "/"):
+            return info
+        values = list(info[:10])
+        values[0] = info.st_mode & ~0o022
+        values[4] = 0
+        return os.stat_result(values)
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(paths_module, "group_has_other_users", lambda gid, owner: False)
+
+
+def other_owner_of(monkeypatch: pytest.MonkeyPatch, target: Path, uid: int) -> None:
+    real = os.lstat
+
+    def lstat(path: str) -> os.stat_result:
+        info = real(path)
+        if path != str(target):
+            return info
+        values = list(info[:10])
+        values[4] = uid
+        return os.stat_result(values)
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+def test_parents_are_accepted(tree: Path, private_groups: None) -> None:
+    guard().check(str(tree / "deploy.sh"), kind=PathKind.FILE, owner=os.getuid(), parents=True)
+    guard().check(str(tree / "new" / "file"), owner=os.getuid(), missing_ok=True, parents=True)
+
+
+def test_parents_are_not_checked_by_default(tree: Path) -> None:
+    tree.parent.chmod(0o757)
+    guard().check(str(tree / "deploy.sh"))
+    tree.parent.chmod(0o755)
+
+
+def test_parent_writable_by_others_is_refused(tree: Path, private_groups: None) -> None:
+    tree.chmod(0o757)
+    with pytest.raises(NotGranted, match=f"the parent {tree} is writable by a user other than its owner"):
+        guard().check(str(tree / "deploy.sh"), owner=os.getuid(), parents=True)
+
+
+def test_parent_writable_by_a_shared_group_is_refused(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree.chmod(0o775)
+    monkeypatch.setattr(paths_module, "group_has_other_users", lambda gid, owner: True)
+    with pytest.raises(NotGranted, match=f"the parent {tree} is writable"):
+        guard().check(str(tree / "deploy.sh"), owner=os.getuid(), parents=True)
+
+
+def test_parent_link_is_refused(tree: Path, tmp_path: Path, private_groups: None) -> None:
+    (tmp_path / "alias").symlink_to(tree)
+    path = str(tmp_path / "alias" / "deploy.sh")
+    guard().check(path)                                         # the path itself is no link
+    with pytest.raises(NotGranted, match=f"the parent {tmp_path / 'alias'} is a symbolic link"):
+        guard().check(path, owner=os.getuid(), parents=True)
+
+
+def test_parent_of_another_owner_is_refused(tree: Path, monkeypatch: pytest.MonkeyPatch, private_groups: None) -> None:
+    other_owner_of(monkeypatch, tree.parent, os.getuid() + 1)
+    with pytest.raises(NotGranted, match=f"the parent {tree.parent} has an owner other than root or the expected"):
+        guard().check(str(tree / "deploy.sh"), owner=os.getuid(), parents=True)
+
+
+def test_parent_of_root_is_accepted(tree: Path, monkeypatch: pytest.MonkeyPatch, private_groups: None) -> None:
+    other_owner_of(monkeypatch, tree.parent, 0)
+    guard().check(str(tree / "deploy.sh"), owner=os.getuid(), parents=True)
+
+
+def test_without_owner_each_parent_must_belong_to_root(tree: Path, private_groups: None) -> None:
+    if os.getuid() == 0:
+        pytest.fail("run the tests as a user other than root")
+    with pytest.raises(NotGranted, match="has an owner other than root or the expected owner"):
+        guard().check(str(tree / "deploy.sh"), parents=True)
+
+
+def test_parents_of_the_deepest_existing_parent(tree: Path, private_groups: None) -> None:
+    tree.parent.chmod(0o757)
+    try:
+        with pytest.raises(NotGranted, match=f"the parent {tree.parent} is writable"):
+            guard().check(str(tree / "new" / "file"), owner=os.getuid(), missing_ok=True, parents=True)
+    finally:
+        tree.parent.chmod(0o755)
