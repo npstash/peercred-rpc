@@ -1,0 +1,6 @@
+- 20261209-01 Nestor 3f4f98d3b5bf The library is generic: no product names, no host paths; the daemon gives its name, deploy root, socket and limits
+- 20261209-02 Nestor 3f4f98d3b5bf A daemon registers request methods and stream methods; a stream method sends stream.data notifications, then a response or no response
+- 20261209-03 Nestor 3f4f98d3b5bf The key of a grants file is the JSON-RPC method name; the daemon checks its entries
+- 20261209-04 Nestor 3f4f98d3b5bf The grants folder is a pattern inside a required deploy root; the files are <daemon>-grants.yaml and <daemon>-grants.override.yaml
+- 20261209-05 Nestor 3f4f98d3b5bf A parameter that a method does not read gives -32602; client notifications, batches and parameters by position are refused as JSON-RPC 2.0 requires
+- 20261209-06 Nestor 3f4f98d3b5bf Container labels that the daemon refuses are a configuration value, empty by default
