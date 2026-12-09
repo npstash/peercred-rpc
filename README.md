@@ -30,7 +30,10 @@ Import each name from `peercred_rpc`. The other modules are internal.
 | `RequestMethod[P]` | A method with one response. |
 | `StreamMethod[P]` | A method that sends notifications, then a response or no response. |
 | `Params` | Reads and checks the named parameters of a request. |
-| `CallContext` | The caller, its grants, and the details of the audit line. |
+| `CallContext` | The caller, its grants, the path guard, and the details of the audit line. |
+| `PathGuard`, `PathKind`, `PathFacts` | Checks a host path. See [Path guard](#path-guard). |
+| `HostPathGuard`, `docker_path_guard()` | The implementation of `PathGuard`, and its preset. |
+| `ContainerMount` | A mount of a container. |
 | `Stream` | Sends the notifications of a stream method. |
 | `Caller`, `Grants`, `GrantEntry`, `GrantForm` | The values that a method gets. |
 | `NotGranted`, `Failed`, `InvalidParams` | The errors that a method raises. |
@@ -107,16 +110,57 @@ log.follow: {}
 ### Tests of a daemon
 
 Use the builder with a test caller. The server then needs no Docker Engine and no peer credentials. The
-server still reads and checks the grants files.
+server still reads and checks the grants files and the paths.
+
+Give the containers of the test host with `mounts`. A test can then make sure that the server refuses a
+writable mount.
 
 ```python
 server = (ServerBuilder(ServerConfig("exampled", GrantsLocation(str(tmp_path)), socket_path="exampled.sock"))
           .method("notes.get", GetNote())
-          .with_test_caller(Caller("c" * 64, "sha256:1", str(tmp_path / "svc"), "svc", "proj", 1000, 1000))
+          .with_test_caller(Caller("c" * 64, "sha256:1", str(tmp_path / "svc"), "svc", "proj", 1000, 1000),
+                            mounts=[ContainerMount("d" * 64, str(tmp_path / "svc"), writable=True)])
           .build())
 ```
 
 The caller `None` refuses each connection.
+
+## Path guard
+
+A daemon checks each host path that it reads, runs or gives to a container. Use `context.paths` in a method.
+It uses the same mount list as the grants check. Outside a request, use `docker_path_guard()`.
+
+```python
+facts = context.paths.check("/srv/deploy/app", kind=PathKind.FOLDER, owner=1000)
+context.paths.check("/srv/deploy/app/deploy.sh", kind=PathKind.FILE, owner=facts.owner)
+context.paths.check("/srv/data/out", owner=1000, missing_ok=True)
+```
+
+`check(path, *, kind, owner, missing_ok)` raises `NotGranted` in these cases:
+
+- `path` is not an absolute normalized path;
+- the path is a symbolic link, or it does not have the file type `kind`;
+- `owner` is given, and the path has another owner;
+- a user other than the owner can write the path: write for others, or for a group with other users;
+- a container has a writable mount of `path` or of a parent of it, also through a resolved link.
+
+The mount check includes stopped containers. A mount with an unknown mode counts as writable. A failure of the
+mount list is a refusal.
+
+With `missing_ok=True`, a missing path is not a refusal. The guard then checks the deepest existing parent as a
+folder, with the same `owner`. The mount check always uses the given path. `PathFacts` gives `exists`,
+`checked` (the path that the guard examined) and `owner`.
+
+Use cases:
+
+| Path | Check |
+| --- | --- |
+| A deploy folder whose script runs as root | The folder with `PathKind.FOLDER` and the expected owner, then the script with `PathKind.FILE`. |
+| A compose file | `PathKind.FILE` and the owner of the project folder. |
+| The mount source of a container to run | `PathKind.FILE_OR_FOLDER`, and `missing_ok=True` if the source can be missing. |
+
+The guard does not check the parents of a path for write access. Give the expected owner to detect a folder
+that another user replaced.
 
 ## Configuration
 
@@ -203,7 +247,7 @@ Grants, for each request:
 2. Refuse a grants file that is a link, not a regular file, too large or not valid.
 3. Refuse a grants file with an owner other than the owner of the folder, or writable by another user.
 4. Refuse the request if a container has a writable mount of a grants file, of the folder or of a parent of it.
-   The check includes stopped containers. A mount with an unknown mode counts as writable.
+   The grants loader uses the path guard for steps 1 to 4.
 5. Read the files again for each request. A changed file takes effect at the next request.
 
 Other behaviour:

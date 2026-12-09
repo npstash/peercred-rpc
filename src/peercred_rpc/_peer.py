@@ -15,8 +15,8 @@ from collections.abc import Set
 from dataclasses import dataclass
 
 from peercred_rpc._docker import ContainerInfo, DockerEngine, DockerState, EngineError, JsonObject
-from peercred_rpc.config import is_clean_absolute
 from peercred_rpc.errors import NotGranted
+from peercred_rpc.paths import is_clean_absolute
 from peercred_rpc.values import Caller
 
 SO_PEERPIDFD = getattr(socket, "SO_PEERPIDFD", 77)   # Linux 6.5 and later

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
+from peercred_rpc.paths import PathGuard
 from peercred_rpc.values import Caller, Grants, JsonValue
 
 
@@ -61,13 +62,10 @@ class CallContext(ABC):
     def audit_now(self) -> None:
         """Write the audit line "allowed" now, e.g. before a stream without end. The server writes no other line."""
 
+    @property
     @abstractmethod
-    def check_folder(self, folder: str, files: Sequence[str] = ()) -> int:
-        """Check a folder of the host as the server checks a grants folder. Give the UID of its owner.
-
-        Raise NotGranted if the folder is a link, is writable by a user other than its owner, or if a container
-        has a writable mount of the folder, of a parent of it, or of one of `files`.
-        """
+    def paths(self) -> PathGuard:
+        """The path guard of the server. It uses the same mount list as the grants check."""
 
 
 class RpcServer(ABC):

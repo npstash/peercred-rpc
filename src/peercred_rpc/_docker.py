@@ -11,6 +11,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from peercred_rpc.values import ContainerMount
+
 JsonObject = dict[str, object]
 STREAM_TIMEOUT_S = 86400      # s: the read timeout of the events stream
 STOP_EVENTS = frozenset({"die", "destroy", "stop", "kill", "oom"})
@@ -125,18 +127,9 @@ class ContainerInfo:
     project: str
 
 
-@dataclass(frozen=True)
-class Mount:
-    """A mount of a container: the host path and if the container can write to it."""
-
-    container_id: str
-    source: str
-    writable: bool
-
-
-def mounts_of(containers: list[JsonObject]) -> list[Mount]:
+def mounts_of(containers: list[JsonObject]) -> list[ContainerMount]:
     """The mounts of the containers of a container list. A mount with an unknown mode counts as writable."""
-    found: list[Mount] = []
+    found: list[ContainerMount] = []
     for container in containers:
         cid = container.get("Id")
         entries = container.get("Mounts")
@@ -147,7 +140,7 @@ def mounts_of(containers: list[JsonObject]) -> list[Mount]:
                 continue
             source = entry.get("Source")
             if isinstance(source, str) and source:
-                found.append(Mount(str(cid), source, entry.get("RW") is not False))
+                found.append(ContainerMount(str(cid), source, entry.get("RW") is not False))
     return found
 
 
@@ -159,7 +152,7 @@ class DockerState:
         self._watching = False
         self._generation = 0
         self._containers: dict[str, ContainerInfo] = {}
-        self._mounts: list[Mount] | None = None
+        self._mounts: list[ContainerMount] | None = None
         self._stream: EventStream | None = None
         self._stopped = threading.Event()
 
@@ -233,7 +226,7 @@ class DockerState:
 
     # -- mounts -----------------------------------------------------------------------------
 
-    def mounts(self) -> list[Mount]:
+    def mounts(self) -> list[ContainerMount]:
         """The mounts of all containers, also of the stopped ones."""
         with self._lock:
             if self._watching and self._mounts is not None:

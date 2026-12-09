@@ -6,7 +6,7 @@ import socket
 import sys
 import threading
 from base64 import b64encode
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from peercred_rpc import _jsonrpc as rpc
 from peercred_rpc._audit import ALLOWED, FAILED, REFUSED, AuditLog
@@ -17,6 +17,7 @@ from peercred_rpc.config import Limits
 from peercred_rpc.errors import ClientClosed, Failed, InvalidParams, NotGranted, RpcError
 from peercred_rpc.interfaces import CallContext, RpcServer, Stream
 from peercred_rpc.methods import NO_RESPONSE, Method, Params, StreamMethod
+from peercred_rpc.paths import PathGuard
 from peercred_rpc.values import Caller, Grants, JsonValue
 
 SD_LISTEN_FDS_START = 3
@@ -48,8 +49,9 @@ class _Stream(Stream):
 class _Context(CallContext):
     """One request. It writes the audit line one time."""
 
-    def __init__(self, method: str, caller: Caller, audit: AuditLog, loader: GrantsLoader) -> None:
+    def __init__(self, method: str, caller: Caller, audit: AuditLog, loader: GrantsLoader, paths: PathGuard) -> None:
         self._method = method
+        self._paths = paths
         self._caller = caller
         self._audit = audit
         self._loader = loader
@@ -80,8 +82,9 @@ class _Context(CallContext):
     def audit_now(self) -> None:
         self.finish(ALLOWED)
 
-    def check_folder(self, folder: str, files: Sequence[str] = ()) -> int:
-        return self._loader.check_tree(folder, files)
+    @property
+    def paths(self) -> PathGuard:
+        return self._paths
 
     def finish(self, result: str, reason: str | None = None) -> None:
         if self._written:
@@ -95,7 +98,8 @@ class _Context(CallContext):
 
 class SocketServer(RpcServer):
     def __init__(self, listener: socket.socket, host: Host, methods: Mapping[str, Method], loader: GrantsLoader,
-                 audit: AuditLog, limits: Limits) -> None:
+                 paths: PathGuard, audit: AuditLog, limits: Limits) -> None:
+        self._paths = paths
         self._listener = listener
         self._host = host
         self._methods = dict(methods)
@@ -217,7 +221,7 @@ class SocketServer(RpcServer):
             self._audit.write(name, caller, REFUSED, {"reason": "unknown method"})
             conn.send(rpc.error(request.request_id, rpc.MethodNotFound))
             return True
-        return self._call(request, method, _Context(name, caller, self._audit, self._loader), conn)
+        return self._call(request, method, _Context(name, caller, self._audit, self._loader, self._paths), conn)
 
     def _call(self, request: rpc.Request, method: Method, context: _Context, conn: Connection) -> bool:
         """Do one request of a known method. False closes the connection."""

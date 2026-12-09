@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import socket
 from abc import ABC, abstractmethod
-from collections.abc import Set
+from collections.abc import Sequence, Set
 
-from peercred_rpc._docker import DockerEngine, DockerState, Mount
+from peercred_rpc._docker import DockerEngine, DockerState
 from peercred_rpc._peer import PeerIdentification, PeerSource
 from peercred_rpc.errors import NotGranted
-from peercred_rpc.values import Caller
+from peercred_rpc.values import Caller, ContainerMount
 
 
 class Host(ABC):
@@ -17,7 +17,7 @@ class Host(ABC):
         """The caller of `conn`. Raise NotGranted for a caller that is not identified."""
 
     @abstractmethod
-    def mounts(self) -> list[Mount]:
+    def mounts(self) -> list[ContainerMount]:
         """The mounts of all containers. Raise EngineError."""
 
     def start(self) -> None:
@@ -37,7 +37,7 @@ class DockerHost(Host):
     def identify(self, conn: socket.socket) -> Caller:
         return self._identification.identify(conn)
 
-    def mounts(self) -> list[Mount]:
+    def mounts(self) -> list[ContainerMount]:
         return self._state.mounts()
 
     def start(self) -> None:
@@ -48,18 +48,19 @@ class DockerHost(Host):
 
 
 class FixedHost(Host):
-    """A host for the tests of a daemon: each connection has the same caller, and no container has a mount.
+    """A host for the tests of a daemon: each connection has the same caller, and the containers have `mounts`.
 
     The caller None refuses each connection.
     """
 
-    def __init__(self, caller: Caller | None) -> None:
+    def __init__(self, caller: Caller | None, mounts: Sequence[ContainerMount] = ()) -> None:
         self._caller = caller
+        self._mounts = list(mounts)
 
     def identify(self, conn: socket.socket) -> Caller:
         if self._caller is None:
             raise NotGranted("the test host refuses each caller")
         return self._caller
 
-    def mounts(self) -> list[Mount]:
-        return []
+    def mounts(self) -> list[ContainerMount]:
+        return list(self._mounts)

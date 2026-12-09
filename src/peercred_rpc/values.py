@@ -39,3 +39,12 @@ class Grants:
     def of(self, name: str) -> tuple[GrantEntry, ...]:
         """The entries of the grant `name`. No entries if the grants do not give it."""
         return self.entries.get(name, ())
+
+
+@dataclass(frozen=True)
+class ContainerMount:
+    """A mount of a container: the host path and if the container can write to it."""
+
+    container_id: str
+    source: str
+    writable: bool

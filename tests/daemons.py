@@ -8,15 +8,16 @@ import json
 import os
 import socket
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from fakes import AuditLines, FakeDockerEngine, FakePeerSource
-from peercred_rpc import (NO_RESPONSE, CallContext, Caller, ClientClosed, Failed, GrantEntry, GrantForm,
-                          GrantsLocation, InvalidGrant, JsonValue, Limits, NoResponse, NotGranted, Params,
-                          RequestMethod, RpcServer, ServerBuilder, ServerConfig, Stream, StreamMethod)
+from peercred_rpc import (NO_RESPONSE, CallContext, Caller, ClientClosed, ContainerMount, Failed, GrantEntry,
+                          GrantForm, GrantsLocation, InvalidGrant, JsonValue, Limits, Method, NoResponse, NotGranted,
+                          Params, PathKind, RequestMethod, RpcServer, ServerBuilder, ServerConfig, Stream,
+                          StreamMethod)
 from peercred_rpc._host import DockerHost
 from peercred_rpc._server import bound_listener
 from peercred_rpc.builder import assemble
@@ -96,6 +97,21 @@ class Watch(StreamMethod[None]):
         return NO_RESPONSE
 
 
+class CheckFolder(RequestMethod[str]):
+    """Check a folder with the path guard of the server. Give its owner."""
+
+    grant_form = GrantForm.FLAG
+
+    def parse(self, params: Params) -> str:
+        return params.text("folder")
+
+    def call(self, params: str, context: CallContext) -> JsonValue:
+        context.audit(folder=params)
+        if not context.grants.allows("folder.check"):
+            raise NotGranted("folder.check is not granted")
+        return {"owner": context.paths.check(params, kind=PathKind.FOLDER).owner}
+
+
 class Daemon:
     def __init__(self, server: RpcServer, audit: AuditLines, watch: Watch) -> None:
         self.server = server
@@ -130,13 +146,15 @@ def config(deploy_root: Path, audit: AuditLines, limits: Limits | None = None) -
 
 
 @contextmanager
-def daemon(tmp_path: Path, test_caller: Caller | None, limits: Limits | None = None) -> Iterator[Daemon]:
+def daemon(tmp_path: Path, test_caller: Caller | None, limits: Limits | None = None,
+           mounts: Sequence[ContainerMount] = ()) -> Iterator[Daemon]:
     """The test daemon with the test caller of the builder."""
     os.chdir(tmp_path)
     audit = AuditLines()
     watch = Watch()
     server = (ServerBuilder(config(tmp_path, audit, limits)).method("echo", Echo()).method("count", Count())
-              .method("watch", watch).with_test_caller(test_caller).build())
+              .method("watch", watch).method("folder.check", CheckFolder())
+              .with_test_caller(test_caller, mounts).build())
     running = Daemon(server, audit, watch)
     try:
         yield running
@@ -151,7 +169,7 @@ def docker_daemon(tmp_path: Path, engine: FakeDockerEngine, peer: FakePeerSource
     audit = AuditLines()
     watch = Watch()
     cfg = config(tmp_path, audit)
-    methods = {"echo": Echo(), "count": Count(), "watch": watch}
+    methods: dict[str, Method] = {"echo": Echo(), "count": Count(), "watch": watch, "folder.check": CheckFolder()}
     host = DockerHost(peer or FakePeerSource(), engine, cfg.refused_labels, 0.1)
     running = Daemon(assemble(cfg, methods, host, bound_listener(SOCKET)), audit, watch)
     try:

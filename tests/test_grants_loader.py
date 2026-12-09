@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from fakes import OTHER_ID, FakeDockerEngine, caller, write_grants
-from peercred_rpc import GrantEntry, GrantForm, GrantsLocation, InvalidGrant, NotGranted
-from peercred_rpc import _grants as grants_module
+from peercred_rpc import GrantEntry, GrantForm, GrantsLocation, HostPathGuard, InvalidGrant, NotGranted
+from peercred_rpc import paths as paths_module
 from peercred_rpc._docker import DockerState
 from peercred_rpc._grants import GrantsLoader, grants_folder
 from peercred_rpc.methods import Invocation, Method, Params
@@ -55,7 +55,8 @@ METHODS: dict[str, Method] = {
 
 
 def loader(engine: FakeDockerEngine, root: Path, folder: str = "{deploy_folder}") -> GrantsLoader:
-    return GrantsLoader(NAME, GrantsLocation(str(root), folder), METHODS, DockerState(engine).mounts, 1048576)
+    return GrantsLoader(NAME, GrantsLocation(str(root), folder), METHODS, HostPathGuard(DockerState(engine).mounts),
+                        1048576)
 
 
 def test_base_and_override_are_merged(tmp_path: Path) -> None:
@@ -96,7 +97,7 @@ def test_invalid_file_is_refused(tmp_path: Path, text: str) -> None:
 def test_large_file_is_refused(tmp_path: Path) -> None:
     folder = tmp_path / "deploy"
     write_grants(folder, NAME, BASE)
-    small = GrantsLoader(NAME, GrantsLocation(str(tmp_path)), METHODS, DockerState(FakeDockerEngine()).mounts, 10)
+    small = GrantsLoader(NAME, GrantsLocation(str(tmp_path)), METHODS, HostPathGuard(lambda: []), 10)
     with pytest.raises(NotGranted, match="too large"):
         small.load(caller(str(folder)))
 
@@ -105,7 +106,7 @@ def test_writable_file_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     folder = tmp_path / "deploy"
     write_grants(folder, NAME, BASE)
     path = folder / f"{NAME}-grants.yaml"
-    monkeypatch.setattr(grants_module, "group_has_other_users", lambda gid, owner: True)
+    monkeypatch.setattr(paths_module, "group_has_other_users", lambda gid, owner: True)
     path.chmod(0o664)                                         # writable by the group
     with pytest.raises(NotGranted, match="writable by a user other than its owner"):
         loader(FakeDockerEngine(), tmp_path).load(caller(str(folder)))
@@ -113,7 +114,7 @@ def test_writable_file_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     with pytest.raises(NotGranted, match="writable by a user other than its owner"):
         loader(FakeDockerEngine(), tmp_path).load(caller(str(folder)))
     # A group without other users, e.g. the private group of the owner, cannot write as another user.
-    monkeypatch.setattr(grants_module, "group_has_other_users", lambda gid, owner: False)
+    monkeypatch.setattr(paths_module, "group_has_other_users", lambda gid, owner: False)
     path.chmod(0o664)
     loader(FakeDockerEngine(), tmp_path).load(caller(str(folder)))
 
@@ -129,16 +130,18 @@ def test_writable_folder_is_refused(tmp_path: Path) -> None:
 def test_wrong_owner_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = tmp_path / "deploy"
     write_grants(folder, NAME, BASE)
-    real = grants_module.check_folder
+    real = os.lstat
 
     def other_owner(path: str) -> os.stat_result:
         info = real(path)
+        if path != str(folder):
+            return info
         values = list(info[:10])
         values[4] = info.st_uid + 1                          # st_uid: the folder belongs to another user
         return os.stat_result(values)
 
-    monkeypatch.setattr(grants_module, "check_folder", other_owner)
-    with pytest.raises(NotGranted, match="owner other than the owner of the grants folder"):
+    monkeypatch.setattr(os, "lstat", other_owner)
+    with pytest.raises(NotGranted, match="owner other than the expected owner"):
         loader(FakeDockerEngine(), tmp_path).load(caller(str(folder)))
 
 
@@ -151,7 +154,7 @@ def test_link_is_refused(tmp_path: Path) -> None:
     with pytest.raises(NotGranted):
         loader(FakeDockerEngine(), tmp_path).load(caller(str(folder)))
     (tmp_path / "linked").symlink_to(folder)
-    with pytest.raises(NotGranted, match="not a folder"):
+    with pytest.raises(NotGranted, match="symbolic link"):
         loader(FakeDockerEngine(), tmp_path).load(caller(str(tmp_path / "linked")))
 
 
@@ -208,15 +211,3 @@ def test_unknown_pattern_field_is_an_error(pattern: str) -> None:
 def test_deploy_root_must_be_clean_absolute(root: str) -> None:
     with pytest.raises(ValueError):
         GrantsLocation(root)
-
-
-def test_check_folder_of_the_context(tmp_path: Path) -> None:
-    folder = tmp_path / "project"
-    folder.mkdir()
-    folder.chmod(0o755)
-    engine = FakeDockerEngine()
-    checked = loader(engine, tmp_path)
-    assert checked.check_tree(str(folder), [str(folder / "compose.yaml")]) == os.getuid()
-    engine.add_container(OTHER_ID, "other", {}, mounts=[{"Source": str(folder / "compose.yaml")}])   # unknown mode
-    with pytest.raises(NotGranted, match="writable mount"):
-        checked.check_tree(str(folder), [str(folder / "compose.yaml")])

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import socket
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from peercred_rpc._audit import AuditLog, StdoutAudit
 from peercred_rpc._docker import SdkDockerEngine
@@ -13,7 +13,8 @@ from peercred_rpc._server import SocketServer, bound_listener, systemd_listener
 from peercred_rpc.config import ServerConfig
 from peercred_rpc.interfaces import RpcServer
 from peercred_rpc.methods import Method
-from peercred_rpc.values import Caller
+from peercred_rpc.paths import HostPathGuard
+from peercred_rpc.values import Caller, ContainerMount
 
 RESERVED_PREFIX = "rpc."
 
@@ -45,12 +46,12 @@ class ServerBuilder:
             self.method(name, handler)
         return self
 
-    def with_test_caller(self, caller: Caller | None) -> ServerBuilder:
-        """For tests: each connection has the caller `caller`, and no container has a mount.
+    def with_test_caller(self, caller: Caller | None, mounts: Sequence[ContainerMount] = ()) -> ServerBuilder:
+        """For tests: each connection has the caller `caller`, and the containers of the host have `mounts`.
 
-        The caller None refuses each connection. The grants files are read and checked as usual.
+        The caller None refuses each connection. The grants files and the paths are checked as usual.
         """
-        self._test_host = FixedHost(caller)
+        self._test_host = FixedHost(caller, mounts)
         return self
 
     def build(self) -> RpcServer:
@@ -68,8 +69,9 @@ class ServerBuilder:
 def assemble(config: ServerConfig, methods: Mapping[str, Method], host: Host, listener: socket.socket) -> RpcServer:
     """The server from its parts."""
     audit = AuditLog(config.name, config.audit or StdoutAudit())
-    loader = GrantsLoader(config.name, config.grants, methods, host.mounts, config.limits.grants_file_size_max)
-    return SocketServer(listener, host, methods, loader, audit, config.limits)
+    paths = HostPathGuard(host.mounts)
+    loader = GrantsLoader(config.name, config.grants, methods, paths, config.limits.grants_file_size_max)
+    return SocketServer(listener, host, methods, loader, paths, audit, config.limits)
 
 
 def rpc_server(config: ServerConfig, methods: Mapping[str, Method]) -> RpcServer:

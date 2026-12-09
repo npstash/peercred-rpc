@@ -1,20 +1,15 @@
 """The configuration of a server. The daemon gives each value that depends on the host."""
 from __future__ import annotations
 
-import posixpath
 import re
 import string
 from dataclasses import dataclass, field
 
 from peercred_rpc.interfaces import AuditSink
+from peercred_rpc.paths import is_clean_absolute
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 FOLDER_FIELDS = frozenset({"deploy_root", "deploy_folder", "project", "service"})
-
-
-def is_clean_absolute(path: str) -> bool:
-    """True for an absolute path without "." and ".." parts, double slashes and a NUL."""
-    return path.startswith("/") and posixpath.normpath(path) == path and "\0" not in path
 
 
 @dataclass(frozen=True)
