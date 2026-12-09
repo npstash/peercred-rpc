@@ -311,7 +311,7 @@ def test_fresh_check_with_the_test_caller(tmp_path: Path, monkeypatch: pytest.Mo
 
 @pytest.mark.parametrize("path, clean", [
     ("/srv/deploy", True), ("/", True), ("srv", False), ("/srv/", False), ("/srv//x", False),
-    ("/srv/./x", False), ("/srv/../x", False), ("", False), ("/a\0b", False),
+    ("/srv/./x", False), ("/srv/../x", False), ("", False), ("/a\0b", False), ("//srv", False),
 ])
 def test_is_clean_absolute(path: str, clean: bool) -> None:
     assert is_clean_absolute(path) is clean

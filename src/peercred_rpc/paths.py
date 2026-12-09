@@ -19,7 +19,7 @@ MountSource = Callable[[], Sequence[ContainerMount]]
 
 def is_clean_absolute(path: str) -> bool:
     """True for an absolute path without "." and ".." parts, double slashes and a NUL."""
-    return path.startswith("/") and posixpath.normpath(path) == path and "\0" not in path
+    return path.startswith("/") and posixpath.normpath(path) == path and not path.startswith("//") and "\0" not in path
 
 
 class PathKind(Enum):
