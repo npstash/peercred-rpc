@@ -5,3 +5,4 @@
 - 20261209-05 Nestor 3f4f98d3b5bf A parameter that a method does not read gives -32602; client notifications, batches and parameters by position are refused as JSON-RPC 2.0 requires
 - 20261209-06 Nestor 3f4f98d3b5bf Container labels that the daemon refuses are a configuration value, empty by default
 - 20261209-07 Nestor 25670b1cc46e Daemons check host paths through the public PathGuard; the grants loader uses the same implementation; the test caller can have container mounts
+- 20261209-08 Nestor 9c15444d3776 PathGuard checks every parent folder of a path on request: no link, no write access for other users, owner root or the expected owner
