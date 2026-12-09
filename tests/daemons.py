@@ -97,19 +97,25 @@ class Watch(StreamMethod[None]):
         return NO_RESPONSE
 
 
-class CheckFolder(RequestMethod[str]):
+@dataclass(frozen=True)
+class FolderParams:
+    folder: str
+    fresh: bool
+
+
+class CheckFolder(RequestMethod[FolderParams]):
     """Check a folder with the path guard of the server. Give its owner."""
 
     grant_form = GrantForm.FLAG
 
-    def parse(self, params: Params) -> str:
-        return params.text("folder")
+    def parse(self, params: Params) -> FolderParams:
+        return FolderParams(params.text("folder"), params.boolean("fresh", default=False))
 
-    def call(self, params: str, context: CallContext) -> JsonValue:
-        context.audit(folder=params)
+    def call(self, params: FolderParams, context: CallContext) -> JsonValue:
+        context.audit(folder=params.folder)
         if not context.grants.allows("folder.check"):
             raise NotGranted("folder.check is not granted")
-        return {"owner": context.paths.check(params, kind=PathKind.FOLDER).owner}
+        return {"owner": context.paths.check(params.folder, kind=PathKind.FOLDER, fresh=params.fresh).owner}
 
 
 class Daemon:

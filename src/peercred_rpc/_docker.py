@@ -226,6 +226,10 @@ class DockerState:
 
     # -- mounts -----------------------------------------------------------------------------
 
+    def fresh_mounts(self) -> list[ContainerMount]:
+        """The mounts of all containers from the Docker Engine, without the cache."""
+        return mounts_of(self._engine.list_containers())
+
     def mounts(self) -> list[ContainerMount]:
         """The mounts of all containers, also of the stopped ones."""
         with self._lock:

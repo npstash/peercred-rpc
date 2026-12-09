@@ -18,7 +18,11 @@ class Host(ABC):
 
     @abstractmethod
     def mounts(self) -> list[ContainerMount]:
-        """The mounts of all containers. Raise EngineError."""
+        """The mounts of all containers, possibly from a cache. Raise EngineError."""
+
+    @abstractmethod
+    def fresh_mounts(self) -> list[ContainerMount]:
+        """The mounts of all containers, without a cache. Raise EngineError."""
 
     def start(self) -> None:
         return None
@@ -39,6 +43,9 @@ class DockerHost(Host):
 
     def mounts(self) -> list[ContainerMount]:
         return self._state.mounts()
+
+    def fresh_mounts(self) -> list[ContainerMount]:
+        return self._state.fresh_mounts()
 
     def start(self) -> None:
         self._state.start()
@@ -63,4 +70,7 @@ class FixedHost(Host):
         return self._caller
 
     def mounts(self) -> list[ContainerMount]:
+        return list(self._mounts)
+
+    def fresh_mounts(self) -> list[ContainerMount]:
         return list(self._mounts)

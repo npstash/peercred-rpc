@@ -8,10 +8,11 @@ from pathlib import Path
 import pytest
 
 from daemons import NAME, call, daemon
-from fakes import OTHER_ID, caller, write_grants
-from peercred_rpc import ContainerMount, HostPathGuard, NotGranted, PathFacts, PathKind, docker_path_guard
+from fakes import OTHER_ID, FakeDockerEngine, caller, write_grants
+from peercred_rpc import (ContainerMount, HostPathGuard, NotGranted, PathFacts, PathKind, docker_path_guard,
+                          is_clean_absolute)
 from peercred_rpc import paths as paths_module
-from peercred_rpc._docker import mounts_of
+from peercred_rpc._docker import DockerState, mounts_of
 
 
 def guard(*mounts: ContainerMount) -> HostPathGuard:
@@ -254,3 +255,63 @@ def test_parents_of_the_deepest_existing_parent(tree: Path, private_groups: None
             guard().check(str(tree / "new" / "file"), owner=os.getuid(), missing_ok=True, parents=True)
     finally:
         tree.parent.chmod(0o755)
+
+
+def test_fresh_check_reads_the_fresh_mounts(tree: Path) -> None:
+    cached: list[ContainerMount] = []
+    fresh = [rw(tree)]
+    paths = HostPathGuard(lambda: cached, lambda: fresh)
+    paths.check(str(tree))                                      # the cache does not have the new container
+    with pytest.raises(NotGranted, match="writable mount"):
+        paths.check(str(tree), fresh=True)
+
+
+def test_failed_fresh_read_is_a_refusal(tree: Path) -> None:
+    def broken() -> Sequence[ContainerMount]:
+        raise OSError("no engine")
+    paths = HostPathGuard(lambda: [], broken)
+    paths.check(str(tree))
+    with pytest.raises(NotGranted, match="mounts cannot be listed"):
+        paths.check(str(tree), fresh=True)
+    with pytest.raises(NotGranted, match="mounts cannot be listed"):
+        docker_path_guard("unix:///nonexistent/docker.sock", 1).check(str(tree), fresh=True)
+
+
+def test_without_fresh_source_both_checks_use_the_mounts(tree: Path) -> None:
+    with pytest.raises(NotGranted, match="writable mount"):
+        guard(rw(tree)).check(str(tree), fresh=True)
+
+
+def test_fresh_check_bypasses_the_docker_cache(tree: Path) -> None:
+    engine = FakeDockerEngine()
+    state = DockerState(engine)
+    state.set_watching(True)                                    # the events stream is open: the cache is used
+    paths = HostPathGuard(state.mounts, state.fresh_mounts)
+    paths.check(str(tree))                                      # fills the cache with no mounts
+    engine.add_container(OTHER_ID, "new", {}, mounts=[{"Type": "bind", "Source": str(tree), "RW": True}])
+    paths.check(str(tree))                                      # no event yet: the cache does not have it
+    with pytest.raises(NotGranted, match="writable mount"):
+        paths.check(str(tree), fresh=True)
+
+
+def test_fresh_check_with_the_test_caller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    deploy = tmp_path / "deploy"
+    write_grants(deploy, NAME, "folder.check: {}\n")
+    target = tmp_path / "target"
+    target.mkdir()
+    target.chmod(0o755)
+    with daemon(tmp_path, caller(str(deploy)), mounts=[rw(target)]) as running:
+        with running.connect() as client, client.makefile("rb") as lines:
+            for fresh in (False, True):
+                request = {"jsonrpc": "2.0", "id": 1, "method": "folder.check",
+                           "params": {"folder": str(target), "fresh": fresh}}
+                assert call(client, lines, request)["error"] == {"code": -32001, "message": "not granted"}
+
+
+@pytest.mark.parametrize("path, clean", [
+    ("/srv/deploy", True), ("/", True), ("srv", False), ("/srv/", False), ("/srv//x", False),
+    ("/srv/./x", False), ("/srv/../x", False), ("", False), ("/a\0b", False),
+])
+def test_is_clean_absolute(path: str, clean: bool) -> None:
+    assert is_clean_absolute(path) is clean

@@ -48,7 +48,7 @@ class PathGuard(ABC):
 
     @abstractmethod
     def check(self, path: str, *, kind: PathKind = PathKind.FILE_OR_FOLDER, owner: int | None = None,
-              missing_ok: bool = False, parents: bool = False) -> PathFacts:
+              missing_ok: bool = False, parents: bool = False, fresh: bool = False) -> PathFacts:
         """Check `path` and give its facts. Raise NotGranted in these cases:
 
         - `path` is not an absolute normalized path;
@@ -63,6 +63,9 @@ class PathGuard(ABC):
         With `parents`, the guard also checks each parent folder of the checked path up to "/". A parent must not
         be a symbolic link, and a user other than its owner must not be able to write it. Its owner must be root,
         or `owner` if it is given.
+
+        With `fresh`, the guard reads the mounts from the Docker Engine for this check, not from a cache. Use it when
+        a container can be new, e.g. just before a container starts with a mount of `path`.
         """
 
 
@@ -147,14 +150,16 @@ def _shown(path: str) -> str:
 class HostPathGuard(PathGuard):
     """The path guard of a host. `mounts` gives the mounts of all containers, also of the stopped ones.
 
-    A failure of `mounts` is a refusal.
+    `fresh_mounts` gives them without a cache, for a check with `fresh`. Without it, `mounts` has no cache and
+    serves both. A failure of a mount source is a refusal.
     """
 
-    def __init__(self, mounts: MountSource) -> None:
+    def __init__(self, mounts: MountSource, fresh_mounts: MountSource | None = None) -> None:
         self._mounts = mounts
+        self._fresh_mounts = fresh_mounts or mounts
 
     def check(self, path: str, *, kind: PathKind = PathKind.FILE_OR_FOLDER, owner: int | None = None,
-              missing_ok: bool = False, parents: bool = False) -> PathFacts:
+              missing_ok: bool = False, parents: bool = False, fresh: bool = False) -> PathFacts:
         if not is_clean_absolute(path):
             raise NotGranted(f"{_shown(path)} is not an absolute normalized path")
         checked = path
@@ -173,7 +178,7 @@ class HostPathGuard(PathGuard):
         if parents:
             check_parents(checked, owner)
         try:
-            mounts = self._mounts()
+            mounts = self._fresh_mounts() if fresh else self._mounts()
         except Exception as exc:   # noqa: BLE001 - without the mount list, each path is refused
             raise NotGranted(f"the mounts cannot be listed: {type(exc).__name__}: {exc}") from None
         mount = writable_mount(mounts, path)
@@ -183,7 +188,10 @@ class HostPathGuard(PathGuard):
 
 
 def docker_path_guard(docker_url: str = "unix:///run/docker.sock", timeout_s: int = 60) -> PathGuard:
-    """A path guard that asks the Docker Engine for the mounts at each check. For a daemon outside a request."""
+    """A path guard that asks the Docker Engine for the mounts at each check. For a daemon outside a request.
+
+    This guard has no cache: each check is fresh.
+    """
     from peercred_rpc._docker import DockerEngine, SdkDockerEngine, mounts_of
     engines: list[DockerEngine] = []
 

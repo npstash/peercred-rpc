@@ -49,7 +49,8 @@ class ServerBuilder:
     def with_test_caller(self, caller: Caller | None, mounts: Sequence[ContainerMount] = ()) -> ServerBuilder:
         """For tests: each connection has the caller `caller`, and the containers of the host have `mounts`.
 
-        The caller None refuses each connection. The grants files and the paths are checked as usual.
+        The caller None refuses each connection. The grants files and the paths are checked as usual. A path check
+        with `fresh` uses the same `mounts`.
         """
         self._test_host = FixedHost(caller, mounts)
         return self
@@ -69,7 +70,7 @@ class ServerBuilder:
 def assemble(config: ServerConfig, methods: Mapping[str, Method], host: Host, listener: socket.socket) -> RpcServer:
     """The server from its parts."""
     audit = AuditLog(config.name, config.audit or StdoutAudit())
-    paths = HostPathGuard(host.mounts)
+    paths = HostPathGuard(host.mounts, host.fresh_mounts)
     loader = GrantsLoader(config.name, config.grants, methods, paths, config.limits.grants_file_size_max)
     return SocketServer(listener, host, methods, loader, paths, audit, config.limits)
 

@@ -33,6 +33,7 @@ Import each name from `peercred_rpc`. The other modules are internal.
 | `CallContext` | The caller, its grants, the path guard, and the details of the audit line. |
 | `PathGuard`, `PathKind`, `PathFacts` | Checks a host path. See [Path guard](#path-guard). |
 | `HostPathGuard`, `docker_path_guard()` | The implementation of `PathGuard`, and its preset. |
+| `is_clean_absolute(path)` | True for an absolute normalized path. Use it to check a path parameter. |
 | `ContainerMount` | A mount of a container. |
 | `Stream` | Sends the notifications of a stream method. |
 | `Caller`, `Grants`, `GrantEntry`, `GrantForm` | The values that a method gets. |
@@ -113,7 +114,7 @@ Use the builder with a test caller. The server then needs no Docker Engine and n
 server still reads and checks the grants files and the paths.
 
 Give the containers of the test host with `mounts`. A test can then make sure that the server refuses a
-writable mount.
+writable mount. A path check with `fresh=True` uses the same mounts.
 
 ```python
 server = (ServerBuilder(ServerConfig("exampled", GrantsLocation(str(tmp_path)), socket_path="exampled.sock"))
@@ -136,7 +137,7 @@ context.paths.check("/srv/deploy/app/deploy.sh", kind=PathKind.FILE, owner=facts
 context.paths.check("/srv/data/out", owner=1000, missing_ok=True)
 ```
 
-`check(path, *, kind, owner, missing_ok, parents)` raises `NotGranted` in these cases:
+`check(path, *, kind, owner, missing_ok, parents, fresh)` raises `NotGranted` in these cases:
 
 - `path` is not an absolute normalized path;
 - the path is a symbolic link, or it does not have the file type `kind`;
@@ -146,6 +147,14 @@ context.paths.check("/srv/data/out", owner=1000, missing_ok=True)
 
 The mount check includes stopped containers. A mount with an unknown mode counts as writable. A failure of the
 mount list is a refusal.
+
+The guard of `context.paths` keeps the mount list in a cache. A Docker event clears the cache. Thus a container
+that started a moment ago can be missing from the cache until its event arrives. With `fresh=True`, the guard
+reads the mounts from the Docker Engine for this check. Use it just before a container starts with a mount of
+the path. The guard of `docker_path_guard()` has no cache: each check is fresh.
+
+A path is absolute and normalized if it starts with `/` and has no `.` or `..` parts, no double slash, no slash at
+the end and no NUL. `is_clean_absolute(path)` gives this check.
 
 With `missing_ok=True`, a missing path is not a refusal. The guard then checks the deepest existing parent as a
 folder, with the same `owner`. The mount check always uses the given path. `PathFacts` gives `exists`,
@@ -166,7 +175,7 @@ Use cases:
 | --- | --- |
 | A deploy folder whose script runs as root | The folder with `PathKind.FOLDER`, the expected owner and `parents=True`, then the script with `PathKind.FILE`. |
 | A compose file | `PathKind.FILE` and the owner of the project folder. |
-| The mount source of a container to run | `PathKind.FILE_OR_FOLDER`, and `missing_ok=True` if the source can be missing. |
+| The mount source of a container to run | `PathKind.FILE_OR_FOLDER` and `fresh=True`. Add `missing_ok=True` if the source can be missing. |
 
 Without `parents=True`, another user can replace a folder through a writable parent. The owner check then
 detects the replaced folder only at the time of the check.
