@@ -1,0 +1,52 @@
+name: Release wheel
+
+# A tag <package>-vX.Y.Z builds the wheel of the package and attaches it to a GitHub release.
+# The tests run first on each supported Python. The tag version must equal the version in pyproject.toml.
+
+on:
+  push:
+    tags: ['peercred-rpc-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        python: ['3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: bash run.sh test
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check that the tag version equals the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if [ "$TAG" != "peercred-rpc-v$version" ]; then
+            echo "The tag $TAG does not match the version $version of pyproject.toml." >&2
+            exit 1
+          fi
+      - name: Build the wheel
+        run: python -m pip wheel --no-deps --wheel-dir dist .
+      - name: Write the SHA-256 of the wheel
+        run: cd dist && sha256sum *.whl > SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/*.whl dist/SHA256SUMS --title "$TAG" --notes "Wheel of $TAG."
