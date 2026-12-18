@@ -1,6 +1,6 @@
 # Releases
 
-## 0.0.1 — 2026-12-10 — 1dfaf8d0ec27
+## 0.0.1 — 2026-12-10 — c88fa46348b0
 
 ### Functional changes
 - The wheel `peercred-rpc` gives a server library for JSON-RPC 2.0 over a Unix socket.
